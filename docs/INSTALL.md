@@ -42,6 +42,18 @@ python3 scripts/build_index.py \
 * `--tmp` is deleted shard by shard; it must be on a disk with enough free space.
 * The index is read-only afterwards. To update it, build into a new directory and swap the mount.
 
+### 2b. …or generate the peptides from the KG first (no pre-made TSVs)
+
+If you do not have the `edges/*.tsv`, produce the digest straight from a running KG and build the index in one go:
+
+```bash
+NEO4J_HTTP_URL=http://<kg-host>:<http-port> WORK_DIR=/data/peptide_work INDEX_DIR=/data/peptide_db \
+TMP_DIR=/data/peptide_tmp WORKERS=12 ./scripts/build_from_kg.sh
+```
+It runs the digestion pipeline in `generator/` (reads `Protein.id` / `Protein.sequence` over the HTTP Query API; add `NEO4J_AUTH=user/password` if
+your KG needs it), then `build_index.py --input parts` and a spot-check. See the README section *Reproducing everything from the KG*.
+Pure-Python (stdlib only); `python3 -m unittest discover -s tests` checks it offline.
+
 ## 3. Install into Neo4j
 
 The plugin needs three things inside the Neo4j process' view:

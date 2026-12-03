@@ -1,0 +1,36 @@
+# Step 1 only: Neo4j restored from the dump + healthcheck. Start with ../start_neo4j.sh
+name: fasta_peptide_digestion   # keep the project name, the compose file lives in 01_neo4j/
+services:
+  neo4j:
+    image: neo4j:2026.08.1-community
+    container_name: kg_neo4j
+    entrypoint: ["/scripts/load-dump-and-start.sh"]
+    ports:
+      - "8054:7474"   # HTTP / browser
+      - "8057:7687"   # Bolt
+    environment:
+      NEO4J_AUTH: ${NEO4J_AUTH:-none}   # 'none' or user/password
+      # import dir outside /var/lib/neo4j: the image entrypoint chowns /var/lib/neo4j/import, which fails on a read-only mount
+      NEO4J_server_directories_import: /csv_import
+    volumes:
+      - ${KG_DUMP_FILE:?set KG_DUMP_FILE to the path of your .dump file}:/dumps/neo4j.dump:ro
+      - ./load-dump-and-start.sh:/scripts/load-dump-and-start.sh:ro
+      - ${KG_DATA_DIR:-/mnt/vdb/benja/Use_Case_MicrobiomeKG/FASTA_Peptide_Digestion/neo4j_data}/data:/data
+      - ${KG_DATA_DIR:-/mnt/vdb/benja/Use_Case_MicrobiomeKG/FASTA_Peptide_Digestion/neo4j_data}/logs:/logs
+      # CSVs produced by step 2, read by LOAD CSV via file:///
+      - ${PIPELINE_WORK_DIR:-/mnt/vdb/benja/Use_Case_MicrobiomeKG/FASTA_Peptide_Digestion/work}/out:/csv_import:ro
+    healthcheck:
+      # Healthy only once Bolt is up and the database answers queries
+      test:
+        - CMD-SHELL
+        - |
+          if [ "$$NEO4J_AUTH" = "none" ]; then
+            cypher-shell 'RETURN 1'
+          else
+            cypher-shell -u "$${NEO4J_AUTH%%/*}" -p "$${NEO4J_AUTH#*/}" 'RETURN 1'
+          fi >/dev/null 2>&1
+      interval: 10s
+      timeout: 10s
+      retries: 60
+      start_period: 120s
+    restart: "no"   # avoid endless reload loops if the dump load fails

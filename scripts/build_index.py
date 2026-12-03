@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build the sharded SQLite peptide index from the peptide->protein edge TSVs.
 
-  edges/bNNN_pNNN.tsv   (header: peptide<TAB>protein_id, e.g. UniProtKB:A0A001)
+  edges/bNNN_pNNN.tsv   (header: peptide<TAB>protein_id, e.g. UniProtKB:A0A001)   --input edges (default)
+  parts/bNNN/cNNNNNN.tsv (no header, same two columns; raw output of `peptide_pipeline digest`)   --input parts
 
 Peptides are normalised I->L (mass spec cannot tell I and L apart), so the I- and L-variant rows of the
 source collapse to one key. shard = crc32(seq_il) % 256 (identical to SqliteIndex.java).
@@ -10,7 +11,8 @@ Stage 1  route : every edge line -> tmp/shard_NNN/<worker>.tsv           (parall
 Stage 2  load  : per shard `sort -u` (C locale) -> sorted bulk insert    (parallel over shards)
                  into out/pep_NNN.sqlite  WITHOUT ROWID, PRIMARY KEY (seq, acc)
 
-Usage: build_index.py --edges DIR --out DIR --tmp DIR [--workers 14] [--limit-files N] [--sort-mem 2G]
+Usage: build_index.py --edges DIR --out DIR --tmp DIR [--input edges|parts] [--workers 14] [--limit-files N] [--sort-mem 2G]
+       (for --input parts, --edges is the generator work dir's parts/ directory)
 """
 import argparse, glob, os, shutil, sqlite3, subprocess, sys, time, zlib
 from multiprocessing import Pool
@@ -20,7 +22,7 @@ PREFIX = "UniProtKB:"
 
 
 def route(args):
-    wid, files, tmp = args
+    wid, files, tmp, header = args
     outs = {}
     def fh(s):
         f = outs.get(s)
@@ -32,7 +34,8 @@ def route(args):
     n = 0
     for path in files:
         with open(path, "r") as fin:
-            next(fin, None)  # header
+            if header:
+                next(fin, None)  # header line of the edge files
             for line in fin:
                 pep, _, prot = line.rstrip("\n").partition("\t")
                 if not prot:
@@ -83,13 +86,16 @@ def main():
     ap.add_argument("--edges", required=True); ap.add_argument("--out", required=True)
     ap.add_argument("--tmp", required=True); ap.add_argument("--workers", type=int, default=os.cpu_count())
     ap.add_argument("--limit-files", type=int, default=0); ap.add_argument("--sort-mem", default="2G")
+    ap.add_argument("--input", choices=["edges", "parts"], default="edges",
+                    help="edges: <dir>/*.tsv with header; parts: <dir>/b*/c*.tsv without header (digest output)")
     a = ap.parse_args()
-    files = sorted(glob.glob(os.path.join(a.edges, "*.tsv")))
+    pattern = "*.tsv" if a.input == "edges" else os.path.join("b*", "c*.tsv")
+    files = sorted(glob.glob(os.path.join(a.edges, pattern)))
     if a.limit_files: files = files[:a.limit_files]
     if not files: sys.exit("no edge files found")
     os.makedirs(a.out, exist_ok=True); os.makedirs(a.tmp, exist_ok=True)
     t0 = time.time()
-    chunks = [(i, files[i::a.workers], a.tmp) for i in range(a.workers)]
+    chunks = [(i, files[i::a.workers], a.tmp, a.input == "edges") for i in range(a.workers)]
     with Pool(a.workers) as pool:
         total = sum(pool.imap_unordered(route, chunks))
         print(f"[route] {total:,} edges from {len(files)} files in {time.time()-t0:.0f}s", flush=True)

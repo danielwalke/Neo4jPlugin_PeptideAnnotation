@@ -148,6 +148,38 @@ match hundreds of proteins (avg ~380 in the test set, max 4,293), so large unsee
 Speed-up if needed: store `reviewed` (and name) in SQLite so `lookup*` never touches Neo4j; annotation still needs
 Neo4j, or an annotation table per protein in SQLite.
 
+## Reproducing everything from the KG (digest → index)
+
+The peptide→protein pairs are not an independent data source: they are the **tryptic digest of the `sequence` of every
+`(:Protein)` node of the KG**. `generator/` is the digestion pipeline (copied unchanged from the original
+`FASTA_Peptide_Digestion` project; see `generator/IMPLEMENTATION.md`), and `scripts/build_from_kg.sh` chains it to the index:
+
+```
+running KG ──HTTP Query API──► generator: plan + digest ──► work/parts/bNNN/cNNNNNN.tsv ──► build_index.py --input parts ──► peptide_db/pep_NNN.sqlite
+                              (trypsin, 2 missed cleavages, 7–30 aa)   (peptide<TAB>UniProtKB:ACC)    (I→L, sort -u, 256 shards)   └─ verify_index.py
+```
+
+```bash
+NEO4J_HTTP_URL=http://localhost:8044 \
+WORK_DIR=/mnt/vdd/daniel/peptide_work INDEX_DIR=/mnt/vdd/daniel/peptide_db TMP_DIR=/mnt/vdd/daniel/peptide_tmp \
+WORKERS=12 ./scripts/build_from_kg.sh
+# smoke test on the first 20 000 proteins:  MAX_PROTEINS=20000 CHUNK_PROTEINS=5000 ...
+```
+
+* Digestion rules (defaults, fixed in `plan.json`): trypsin, cleave after K/R unless followed by P, **0–2 missed cleavages,
+  length 7–30**, no Met clipping. The index builder then maps I→L, so both spellings are one key.
+* The generator's `group` stage and its Neo4j load steps (`start_neo4j.sh`, `01_neo4j/`, `03_upload/`) are **not** used here:
+  peptides live in SQLite, not in the graph. They are kept in `generator/` for provenance.
+* Needs the KG to be **running and reachable** (it only reads: `MATCH (p:Protein) … RETURN p.id, p.sequence`). A full run reads ~150 M sequences:
+  the original generator measured ~4 h for the digest (reading from Neo4j is the bottleneck, and it competes with other users of that KG for
+  page cache). Disk: `parts/` ≈ 360 GB (deleted after the build unless `KEEP_PARTS=1`), `TMP_DIR` ≈ 280 GB, index ≈ 350 GB.
+* Resumable: re-run the same command; `digest` skips finished chunks (the index build restarts from the parts).
+* The existing production index was built from the same generator's `out/edges` files; `build_index.py --input edges` still builds from those.
+* **Tests (no KG needed):** `python3 -m unittest discover -s tests -v` runs the whole `build_from_kg.sh` against a stand-in HTTP server with
+  synthetic proteins and compares the shards with an independently computed expected set; `python3 -m unittest discover -s generator/tests`
+  runs the generator's digestion tests (14). **Not tested here:** the real Neo4j HTTP endpoint (the KG was down); the stand-in mimics only the two
+  queries the generator uses.
+
 ## Rebuilding / maintaining
 
 ```bash
@@ -177,4 +209,4 @@ Env vars: `PEPTIDE_DB_DIR` (index dir, default `$NEO4J_HOME/peptide_db`), `PEPTI
 ## Layout
 `src/main/java/de/isas/peptide/` – `PeptideProcedures` (API), `Peptides` (cleaning, I→L, protein resolution),
 `SqliteIndex` (shard lookup, `crc32 % 256`), `Annotator` (LCA), `Csv` (reader restricted to the import dir) ·
-`scripts/build_index.py`, `scripts/run_examples.sh` · `examples/`.
+`scripts/build_index.py`, `scripts/build_from_kg.sh`, `scripts/verify_index.py`, `scripts/run_examples.sh` · `generator/` (digestion pipeline) · `tests/` · `examples/`.

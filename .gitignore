@@ -1,0 +1,9 @@
+target/
+*.sqlite
+*.sqlite-journal
+peptide_db/
+peptide_tmp/
+.idea/
+.vscode/
+*.log
+__pycache__/

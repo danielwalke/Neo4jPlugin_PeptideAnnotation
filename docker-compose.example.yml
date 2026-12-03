@@ -1,0 +1,20 @@
+# Example: Neo4j 2026.08 with the peptide-lookup plugin. Adjust the host paths.
+services:
+  neo4j:
+    image: neo4j:2026.08.1-community
+    container_name: kg_8044
+    user: "1000:1000"
+    ports:
+      - "8044:7474"   # browser / http
+      - "8047:7687"   # bolt
+    environment:
+      NEO4J_AUTH: "none"
+      PEPTIDE_DB_DIR: /var/lib/neo4j/peptide_db
+      # page cache (Protein nodes + relationships are read for every hit)
+      NEO4J_server_memory_pagecache_size: 40G
+    volumes:
+      - /mnt/vdc/benjamin/microbiome_kg_data/data:/data
+      - /mnt/vdc/benjamin/microbiome_kg_data/logs:/logs
+      - ./target/peptide-lookup-1.0.0.jar:/var/lib/neo4j/plugins/peptide-lookup-1.0.0.jar:ro
+      - /mnt/vdd/daniel/peptide_db:/var/lib/neo4j/peptide_db:ro
+      - /mnt/vdd/daniel/peptide_import:/var/lib/neo4j/import
